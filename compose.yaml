@@ -1,0 +1,24 @@
+services:
+  tiddlywiki:
+    image: ${IMAGE_NAME:-sdevch/tiddlywiki:latest}
+    container_name: ${CONTAINER_NAME:-tiddlywiki_instance}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
+    environment:
+      USERNAME: ${USERNAME:?Set USERNAME}
+      PASSWORD: ${PASSWORD:?Set PASSWORD}
+      WIKI_NAME: ${WIKI_NAME:-mywiki}
+      NODE_MEM: ${NODE_MEM:-256}
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      PATH_PREFIX: ${PATH_PREFIX:-}
+      ROOT_TIDDLER: ${ROOT_TIDDLER:-$$:/core/save/all}
+      RENDER_TYPE: ${RENDER_TYPE:-text/plain}
+      SERVE_TYPE: ${SERVE_TYPE:-text/html}
+    volumes:
+      - data:/wiki
+volumes:
+  data:
+    name: ${VOLUME_NAME:-tiddlywiki_data}

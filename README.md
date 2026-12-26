@@ -1,72 +1,116 @@
-# TiddlyWiki Docker Deployment
+# TiddlyWiki Docker
 
-This documentation provides a guide for deploying TiddlyWiki using the Docker image `sdevch/tiddlywiki`. This image allows you to run TiddlyWiki, a non-linear personal web notebook, as a Docker container, simplifying the setup and ensuring consistent environments.
+Run a private, self-hosted notebook with Docker Compose. Link notes, tag projects and keep your wiki files in a persistent volume on your machine.
 
-## Overview
-- **TiddlyWiki**: A flexible tool for personal note-taking, task management, and documentation.
-- **Docker**: A platform for developing, shipping, and running applications in containers.
+[Docker Hub](https://hub.docker.com/r/sdevch/tiddlywiki) · [Image tags](https://hub.docker.com/r/sdevch/tiddlywiki/tags) · [TiddlyWiki](https://tiddlywiki.com) · [Install Docker](https://docs.docker.com/get-docker/)
 
-## Features
-- **Automated Deployment**: Quickly deploy TiddlyWiki with the official Docker image.
-- **Persistent Storage**: TiddlyWiki data is stored using Docker volumes to ensure data persistence.
-- **Customizable Configuration**: Modify environment variables for tailored TiddlyWiki settings.
+![TiddlyWiki running in Docker with linked project notes and a Docker reference](docs/tiddlywiki.png)
 
-## Prerequisites
-Before deploying TiddlyWiki, ensure you have Docker installed on your machine. Follow the [official installation guide](https://docs.docker.com/get-docker/) to install Docker for your operating system.
+*Actual browser capture of the 5.4.1 container with sample notes. A new volume starts with the standard server edition.*
 
-## Quick Start with Docker
+## Start a new wiki
 
-1. **Pull the Docker image**:
-   Open a terminal and run the following command to pull the TiddlyWiki image:
-   ```bash
-   docker pull sdevch/tiddlywiki_last
-   ```
+Use Docker with Compose v2 and a POSIX shell. **Upgrading an existing installation?** Read [Recover an older wiki](#recover-an-older-wiki) first.
 
-2. **Run the TiddlyWiki container**:
-   Execute the following command to start a new container with TiddlyWiki:
-   ```bash
-   docker run -d -p 8080:8080 -e USERNAME=your_username -e PASSWORD=your_password --name tiddlywiki_instance sdevch/tiddlywiki:latest
-   ```
-   Replace `your_username` and `your_password` with your desired credentials.
-
-3. **Access TiddlyWiki**:
-   Open a web browser and navigate to [http://localhost:8080](http://localhost:8080). You should see the TiddlyWiki interface.
-
-## Environment Variables
-You can customize the TiddlyWiki configuration by setting the following environment variables when running the Docker container:
-- `USERNAME`: The username for accessing the wiki (default: `"anonymous"`).
-- `PASSWORD`: The password for accessing the wiki (default: empty).
-- `WIKI_NAME`: The name of your TiddlyWiki (default: `"mywiki"`).
-- `PORT`: The port on which TiddlyWiki will run (default: `8080`).
-- `HOST`: The host IP address (default: `"0.0.0.0"`).
-
-## Data Storage
-TiddlyWiki stores its data in a Docker volume named `tiddlywiki_data`. This volume is mounted at `/var/lib/tiddlywiki` inside the container. The use of Docker volumes ensures that:
-- Your data persists across container restarts and updates.
-- You can easily back up your TiddlyWiki data by exporting the Docker volume.
-
-To back up your data, use the following command:
-```bash
-docker run --rm -v tiddlywiki_data:/data busybox tar czf /backup/tiddlywiki_backup.tar.gz -C /data .
+```sh
+git clone https://github.com/sdev-ch/tiddlywiki-docker.git
+cd tiddlywiki-docker
+cp .env.example .env
+chmod 600 .env
 ```
-Replace `/backup/tiddlywiki_backup.tar.gz` with your desired backup path.
 
-## Stopping and Removing the Container
-To stop or remove the TiddlyWiki container, use the following commands:
-```bash
+Set a unique password in `.env` before starting. For example, generate one with `openssl rand -hex 24`. Keep this file private. Choose **one** installation method.
+
+| Command | Image | When to use |
+| --- | --- | --- |
+| `./deploy.sh local` | `tiddlywiki:latest` | Build TiddlyWiki **5.4.1** on Node.js 24 Alpine from this checkout |
+| `./deploy.sh hub` or `./deploy.sh` | `sdevch/tiddlywiki:latest` | Pull the published Docker Hub image. The tag is mutable and was tested here with **5.3.5** |
+
+Open [http://localhost:8080](http://localhost:8080) and sign in with the configured credentials. Use the same deployment command for subsequent updates. Plain `docker compose up` defaults to the Hub image unless you set `IMAGE_NAME=tiddlywiki:latest` in `.env` after building locally. Avoid downgrading an existing wiki.
+
+## Configuration
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `USERNAME`, `PASSWORD` | Required | Use letters, digits or `_.@-` for the login. Avoid colons, line breaks and surrounding spaces in passwords. |
+| `WIKI_NAME` | `mywiki` in Compose, `wiki` in the image | Folder inside `/wiki`. Changing it selects a different notebook. |
+| `VOLUME_NAME` | `tiddlywiki_data` | Named volume mounted at `/wiki` |
+| `PORT`, `BIND_ADDRESS` | `8080`, `127.0.0.1` | Host port and interface. Compose keeps the container on port 8080. |
+| `CONTAINER_NAME` | `tiddlywiki_instance` | Docker container name |
+| `NODE_MEM` | `256` in Compose | Sets the Node old-space budget to 80% of this value in MiB |
+| `PATH_PREFIX` | Empty | Optional proxy path such as `/notes` |
+| `ROOT_TIDDLER`, `RENDER_TYPE`, `SERVE_TYPE` | `$:/core/save/all`, `text/plain`, `text/html` | Root document and response formats |
+
+Keep the host binding local. Use HTTPS through a reverse proxy for remote access. HTTP Basic authentication alone does not encrypt traffic. Docker administrators can inspect container environment variables. The local build also accepts `PASSWORD_FILE` instead of `PASSWORD` with a mounted secret file when running directly with Docker. The image listens on `HOST=0.0.0.0` inside the container.
+
+## Recover an older wiki
+
+The old deployment script mounted `tiddlywiki_data` at `/var/lib/tiddlywiki`, while the image wrote to `/wiki`. Your notes may be in an anonymous volume. **Keep the old container and its volumes until you have checked the restored notes.**
+
+```sh
+docker inspect tiddlywiki_instance --format '{{range .Mounts}}{{println .Destination .Name .Source}}{{end}}'
 docker stop tiddlywiki_instance
-docker rm tiddlywiki_instance
+mkdir -m 700 old-wiki
+docker cp tiddlywiki_instance:/wiki/. ./old-wiki/
+find old-wiki -name tiddlywiki.info
 ```
 
-## Troubleshooting
-- Ensure Docker is running and you have sufficient permissions to execute Docker commands.
-- Check the logs of the running container if you encounter issues:
-  ```bash
-  docker logs tiddlywiki_instance
-  ```
+Set `WIKI_NAME` to the folder containing the correct info file. Use a fresh volume and a different container name for the migration. For the default Node user, copy the backup as follows.
 
-## License
-This project is licensed under the MIT License - see the LICENSE file for details.
+```sh
+docker volume create tw_recovered
+docker run --rm -v tw_recovered:/dest -v "$PWD/old-wiki:/src:ro" busybox \
+  sh -ec 'test -z "$(ls -A /dest)" && cp -a /src/. /dest/ && chown -R 1000:1000 /dest'
+```
 
-## Acknowledgments
-Thanks to [TiddlyWiki](https://tiddlywiki.com) for this powerful personal wiki system and to the Docker community for their support and tools that facilitate deployment.
+Set `VOLUME_NAME=tw_recovered` and `CONTAINER_NAME=tw_recovered_instance` in `.env`, then run `./deploy.sh local`. Open several notes and verify attachments before retiring the original installation.
+
+## Back up and maintain
+
+From the checkout, stop writes during the backup. This command uses the service's configured volume and writes the archive to the host.
+
+```sh
+umask 077
+docker compose stop
+container=$(docker compose ps -aq tiddlywiki)
+image=$(docker inspect -f '{{.Image}}' "$container")
+docker run --rm --volumes-from "$container:ro" --entrypoint tar "$image" \
+  -czf - -C /wiki . > tiddlywiki_backup.tar.gz
+tar -tzf tiddlywiki_backup.tar.gz
+docker compose start
+```
+
+Move each verified archive to a safe location before the next backup. To restore, extract it into an empty `old-wiki` directory and follow the fresh-volume steps above.
+
+```sh
+docker compose ps
+docker compose logs --tail 50
+docker compose down
+```
+
+The last command removes the Compose container but keeps the named volume. Avoid `down -v` unless you intend to erase data.
+
+## Build and verify
+
+```sh
+docker build -t tiddlywiki:latest .
+./smoke.sh tiddlywiki:latest
+docker pull sdevch/tiddlywiki:latest
+./smoke.sh sdevch/tiddlywiki:latest
+```
+
+The test uses Docker, OpenSSL and curl 7.71+ to check authentication and read a note after recreating a disposable container. Build arguments remain `NODE_IMAGE`, `USER_NAME` and `WIKI_VER`. For a corporate CA, set `NPM_CA_FILE` to a trusted PEM bundle when running `./deploy.sh local`.
+
+### Docker Hub release
+
+Only maintainers with push access should run these commands. Publish a versioned tag first. Update `latest` separately after verifying the pulled image.
+
+```sh
+docker login
+docker tag tiddlywiki:latest sdevch/tiddlywiki:5.4.1
+docker push sdevch/tiddlywiki:5.4.1
+docker pull sdevch/tiddlywiki:5.4.1
+./smoke.sh sdevch/tiddlywiki:5.4.1
+```
+
+To promote the verified version, run `docker tag sdevch/tiddlywiki:5.4.1 sdevch/tiddlywiki:latest` and `docker push sdevch/tiddlywiki:latest`.

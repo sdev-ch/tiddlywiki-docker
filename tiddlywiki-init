@@ -1,41 +1,44 @@
 #!/bin/sh
-# tiddlywiki-init
-# Initializes and launches TiddlyWiki with runtime options, optimizing security for sensitive data
-
 set -eu
-
-initialize_wiki() {
-  TIDDLYWIKI_CMD=$(command -v tiddlywiki)
-
-  # Check if username and password are set at runtime
-  if [ -z "${USERNAME:-}" ] || [ -z "${PASSWORD:-}" ]; then
-    echo "Error: USERNAME and PASSWORD environment variables must be set at runtime."
-    exit 1
-  fi
-
-  # Configure Node.js memory if NODE_MEM is set
-  if [ -n "${NODE_MEM:-}" ]; then
-    export NODE_OPTIONS="--max_old_space_size=$((NODE_MEM * 4 / 5)) ${NODE_OPTIONS:-}"
-  fi
-
-  # Initialize the wiki instance if it doesn't exist
-  WIKI_DIR="/wiki/${WIKI_NAME}"
-  if [ ! -d "$WIKI_DIR" ]; then
-    echo "Creating new TiddlyWiki instance: $WIKI_NAME at $WIKI_DIR"
-    node "$TIDDLYWIKI_CMD" "$WIKI_NAME" --init server
-  fi
-
-  # Start TiddlyWiki with runtime-configurable parameters for security
-  echo "Launching TiddlyWiki on port ${PORT}..."
-  exec node ${NODE_OPTIONS:-} "$TIDDLYWIKI_CMD" "$WIKI_NAME" --server \
-    "$PORT" \
-    "$ROOT_TIDDLER" \
-    "$RENDER_TYPE" \
-    "$SERVE_TYPE" \
-    "$USERNAME" \
-    "$PASSWORD" \
-    "$HOST" \
-    "$PATH_PREFIX"
+fail() { echo "$1" >&2; exit 1; }
+case "$WIKI_NAME" in ''|.*|-*|*/*) fail "Choose a single wiki folder name";; esac
+case "$PORT" in ''|*[!0-9]*) fail "Invalid port";; esac
+[ "$PORT" -gt 0 ] && [ "$PORT" -le 65535 ] || fail "Invalid port"
+case "${NODE_MEM:-}" in
+  '') ;;
+  *[!0-9]*|0) fail "Invalid NODE_MEM";;
+  *) export NODE_OPTIONS="--max-old-space-size=$((NODE_MEM * 4 / 5)) ${NODE_OPTIONS:-}";;
+esac
+dir="/wiki/$WIKI_NAME"
+[ ! -L "$dir" ] || fail "Wiki folder cannot be a symlink"
+[ -n "${USERNAME:-}" ] || fail "Set USERNAME"
+if [ -n "${PASSWORD_FILE:-}" ]; then
+  [ -z "${PASSWORD:-}" ] || fail "Choose PASSWORD or PASSWORD_FILE"
+  PASSWORD=$(cat "$PASSWORD_FILE")
+  export PASSWORD
+fi
+[ -n "${PASSWORD:-}" ] || fail "Set PASSWORD or PASSWORD_FILE"
+if [ ! -f "$dir/tiddlywiki.info" ]; then
+  [ ! -e "$dir" ] || [ -z "$(ls -A "$dir")" ] || fail "Missing tiddlywiki.info in nonempty wiki"
+  tiddlywiki "$dir" --init server
+fi
+# Pass credentials directly to the Node boot kernel, outside the OS argument list.
+exec node - "$(command -v tiddlywiki)" "$dir" <<'JS'
+const env = process.env;
+const {USERNAME, PASSWORD} = env;
+if (!/^[a-zA-Z0-9_.@-]+$/.test(USERNAME) || /[:\r\n]/.test(PASSWORD) || PASSWORD.trim() !== PASSWORD) {
+  throw Error('Use a simple login and a password without colons, newlines or surrounding spaces');
 }
-
-initialize_wiki "$@"
+const options = {
+  host: env.HOST, port: env.PORT, 'path-prefix': env.PATH_PREFIX,
+  'root-tiddler': env.ROOT_TIDDLER || '$:/core/save/all',
+  'root-render-type': env.RENDER_TYPE || 'text/plain',
+  'root-serve-type': env.SERVE_TYPE || 'text/html',
+  username: USERNAME, password: PASSWORD,
+  readers: '(authenticated)', writers: '(authenticated)'
+};
+delete env.PASSWORD;
+process.argv = [process.execPath, process.argv[2], process.argv[3], '--listen',
+  ...Object.entries(options).map(([k,v]) => k+'='+v)];
+require(process.argv[1]);
+JS
